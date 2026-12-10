@@ -44,7 +44,8 @@ final class RatingsService extends Service
     /**
      * The summary of {entityType, externalId} without knowing the entity id (the ratingsByKey
      * helper; it composes entities()->lookup). An entity that does not exist yet throws
-     * ApiException `entity_not_found`.
+     * ApiException with status 404 and code `not_found` (`ErrorCode::NOT_FOUND`); `query` answers
+     * zeros for it instead.
      */
     public function get(string $entityType, string $externalId, ?CallOptions $options = null): RatingSummary
     {
