@@ -80,6 +80,13 @@ final class IntegrationTest extends TestCase
 
         $summary = $client->ratings()->get('product', $run);
         $batch = $client->ratings()->query('product', [$run, "{$run}-missing"]);
+        // A key nobody has reviewed has no entity: the by-key read answers 404 not_found.
+        try {
+            $client->ratings()->get('product', "{$run}-missing");
+            self::fail('expected ApiException not_found');
+        } catch (ApiException $e) {
+            self::assertSame([404, ErrorCode::NOT_FOUND], [$e->status, $e->errorCode]);
+        }
         $forEntity = $client->ratings()->forEntity($entity->id);
         self::assertSame(1, $summary->ratingCount);
         self::assertCount(2, $batch);

@@ -38,7 +38,10 @@ final class EntitiesService extends Service
         );
     }
 
-    /** Finds an entity by its key; a missing one throws ApiException `entity_not_found`. */
+    /**
+     * Finds an entity by its key. A missing one (nobody has reviewed it yet) throws ApiException
+     * with status 404 and code `not_found` (`ErrorCode::NOT_FOUND`).
+     */
     public function lookup(string $entityType, string $externalId, ?CallOptions $options = null): Entity
     {
         return $this->one('lookupEntity', [], ['entity_type' => $entityType, 'external_id' => $externalId], $options, Entity::fromArray(...));
