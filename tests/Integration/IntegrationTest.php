@@ -101,6 +101,30 @@ final class IntegrationTest extends TestCase
             self::fail('expected NotModifiedException');
         } catch (NotModifiedException) {
         }
+        // The namespace rating aggregate (server 1.3.0) over a store of its own: two products and a
+        // service, written and read through a per-call namespace. The grouped read comes first, so
+        // the recorded fixture carries groups.
+        $store = CallOptions::create()->inNamespace('store', $run);
+        foreach ([['product', 'sku-1', 5, true], ['product', 'sku-2', 4, false], ['service', 'delivery', 2, true]] as [$type, $key, $stars, $verified]) {
+            $client->reviews()->create("{$run}-store", $stars, ['entity_type' => $type, 'external_id' => $key, 'is_verified_purchase' => $verified], $store);
+        }
+        $grouped = $client->ratings()->aggregate(['group_by' => 'entity_type'], $store);
+        self::assertSame([3, 3.67, 2, $run], [$grouped->ratingCount, $grouped->ratingAverage, $grouped->verifiedReviewCount, $grouped->namespaceId]);
+        self::assertNotNull($grouped->groups);
+        self::assertSame(
+            [['product', 2, 4.5], ['service', 1, 2.0]],
+            array_map(static fn($g): array => [$g->entityType, $g->ratingCount, $g->ratingAverage], $grouped->groups),
+        );
+        $products = $client->ratings()->aggregate(['entity_type' => 'product'], $store);
+        self::assertSame([2, 4.5, 'product', null], [$products->ratingCount, $products->ratingAverage, $products->entityType, $products->groups]);
+        $aggregateEtag = $products->meta->etag;
+        self::assertNotNull($aggregateEtag);
+        try {
+            $client->ratings()->aggregate(['entity_type' => 'product'], $store->ifNoneMatch($aggregateEtag));
+            self::fail('expected NotModifiedException on the aggregate');
+        } catch (NotModifiedException) {
+        }
+
         $listed = $client->reviews()->list(['entity_id' => $entity->id, 'has_media' => true]);
         self::assertSame(1, $listed->pagination->count);
         self::assertCount(2, $listed->items[0]->media);

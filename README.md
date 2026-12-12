@@ -9,6 +9,7 @@ composer require octoverse-id/octoreview-php
 
 PHP 8.2 or newer; PSR-18, with Guzzle by default. `0.1.0` works with the server's
 `1.2.0`, `1.0.0`, `1.0.0-rc.3` and `1.0.0-rc.4` ([`docs/versioning.md`](docs/versioning.md)).
+`ratings()->aggregate` (unreleased) needs server `1.3.0` or newer.
 
 ## Usage
 
@@ -54,6 +55,65 @@ you leave out is left unchanged.
 **Moderation.** `reviews()->publish()`, `reviews()->approveRevision()` and `media()->approve()`
 take the review's `version` and `mediaVersion` as the moderator saw them. A review that changed
 since then throws `ApiException` with `isReviewChanged()`: reload it and show the new content.
+
+## Store ratings
+
+`ratings()->aggregate()` is the namespace rating aggregate: one summary over every entity of a
+namespace, such as a store's products (server 1.3.0 or newer; an older server's 404 says so). It
+needs a namespace, and one client serves every store when you pass the store per call:
+
+```php
+$store = CallOptions::create()->inNamespace('store', $storeId);
+$products = $client->ratings()->aggregate(['entity_type' => 'product'], $store);
+$products->ratingAverage; // two decimals, or null while the store has no published review
+$split = $client->ratings()->aggregate(['group_by' => 'entity_type'], $store);
+$split->groups;           // one per entity type, in codepoint order
+```
+
+Without a namespace (on the client or the call), or with `inGlobalScope()`, it throws
+`ConfigurationException` and sends nothing. Each published review weighs the same, so the average
+is not the mean of the products' averages. Inactive entities count, and global entities never do.
+Label `'entity_type' => 'product'` as an average product rating; it is not a seller rating.
+
+Its cost grows with the store's entity count, so never fetch it once per page view. Instead,
+cache each answer for up to 60 seconds and revalidate with `ifNoneMatch()`. Key the cache by
+everything that changes the answer. This example keeps it in an array, which suits a
+long-running worker; across PHP-FPM requests, use your framework's cache:
+
+```php
+use Octoverse\Octoreview\Exception\NotModifiedException;
+use Octoverse\Octoreview\Model\RatingAggregate;
+
+// Everything else that changes the answer: a fingerprint of the key, never the key itself.
+$scope = [$baseUrl, substr(hash('sha256', $apiKey), 0, 16), $tenantId, $applicationId];
+$cache = [];
+
+$storeRating = function (string $storeId, ?string $entityType = null) use ($client, $scope, &$cache): RatingAggregate {
+    // A JSON array: store ids may contain any delimiter. The last item is group_by (none here).
+    $key = json_encode([...$scope, 'store', $storeId, $entityType, null], JSON_THROW_ON_ERROR);
+    $hit = $cache[$key] ?? null;
+    if ($hit !== null && microtime(true) - $hit['at'] < 60) {
+        return $hit['value'];
+    }
+    $options = CallOptions::create()->inNamespace('store', $storeId);
+    if ($hit !== null && $hit['value']->meta->etag !== null) {
+        $options = $options->ifNoneMatch($hit['value']->meta->etag);
+    }
+    try {
+        $value = $client->ratings()->aggregate($entityType === null ? [] : ['entity_type' => $entityType], $options);
+    } catch (NotModifiedException $e) {
+        $value = $hit['value'] ?? throw $e; // unchanged: reuse the stored result
+    }
+    $cache[$key] = ['at' => microtime(true), 'value' => $value];
+
+    return $value;
+};
+```
+
+A timed-out aggregate throws `ApiException` with `ErrorCode::QUERY_TIMEOUT` (503) after the usual
+retries; narrow it with `entity_type`. The server's
+[spec section 5.1](https://github.com/octoverse-id/octoreview/blob/main/docs/spec.md#51-entities)
+has the full rules.
 
 ## Methods
 
@@ -148,7 +208,7 @@ honor `Retry-After` up to `ClientOptions::withRetry()`'s bound (default 3 attemp
 <!-- retry-table:start -->
 | Retry class | Behavior | Methods |
 | --- | --- | --- |
-| `safe` | a read: retried on timeouts, 503 and 429, honoring Retry-After | `auditLogs()->list`, `entities()->get`, `entities()->list`, `entities()->lookup`, `health()->live`, `health()->ready`, `media()->list`, `ratings()->forEntity`, `ratings()->query`, `reviews()->getRevision`, `reviews()->get`, `reviews()->list`, `settings()->get` |
+| `safe` | a read: retried on timeouts, 503 and 429, honoring Retry-After | `auditLogs()->list`, `entities()->get`, `entities()->list`, `entities()->lookup`, `health()->live`, `health()->ready`, `media()->list`, `ratings()->aggregate`, `ratings()->forEntity`, `ratings()->query`, `reviews()->getRevision`, `reviews()->get`, `reviews()->list`, `settings()->get` |
 | `idempotent` | repeats to the same state: retried like a read | `authors()->erase`, `entities()->deactivate`, `entities()->update`, `entities()->upsert`, `media()->complete`, `media()->delete`, `media()->reject`, `settings()->put` |
 | `keyed` | idempotent with its `client_upload_id`, which the SDK fills in: retried like a read | `media()->createUpload` |
 | `unsafe` | never retried; after a lost response, read the resource to learn the outcome | `media()->approve`, `reviews()->approveRevision`, `reviews()->create`, `reviews()->hide`, `reviews()->publish`, `reviews()->rejectRevision`, `reviews()->reject`, `reviews()->remove`, `reviews()->update` |

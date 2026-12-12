@@ -336,6 +336,135 @@ final class ClientTest extends TestCase
         }
     }
 
+    /** @return array<string, mixed> a grouped aggregate as the server answers it */
+    private static function aggregate(): array
+    {
+        $summary = static fn(int $count, float $average, array $histogram, int $verified): array => [
+            'rating_count' => $count, 'rating_average' => $average, 'histogram' => $histogram,
+            'histogram_percent' => array_map(static fn(int $n): float => round(100 * $n / $count, 1), $histogram),
+            'verified_review_count' => $verified,
+        ];
+
+        return ['data' => [
+            'namespace_type' => 'store', 'namespace_id' => 's-1', 'entity_type' => null,
+            'entity_count' => 3, 'rated_entity_count' => 3,
+            ...$summary(3, 3.67, ['1' => 0, '2' => 1, '3' => 0, '4' => 1, '5' => 1], 2),
+            'groups' => [
+                ['entity_type' => 'product', 'entity_count' => 2, 'rated_entity_count' => 2, ...$summary(2, 4.5, ['1' => 0, '2' => 0, '3' => 0, '4' => 1, '5' => 1], 1)],
+                ['entity_type' => 'service', 'entity_count' => 1, 'rated_entity_count' => 1, ...$summary(1, 2.0, ['1' => 0, '2' => 1, '3' => 0, '4' => 0, '5' => 0], 1)],
+            ],
+        ]];
+    }
+
+    /**
+     * Filters as an application builds them from request data: typed only as a string-keyed array.
+     *
+     * @param array<string, mixed> $filters
+     *
+     * @return array<string, mixed>
+     */
+    private static function runtimeFilters(array $filters): array
+    {
+        return $filters;
+    }
+
+    public function testTheAggregateReadsANamespace(): void
+    {
+        $this->http->push(RecordingClient::json(200, self::aggregate(), ['ETag' => '"a1"', 'X-Request-ID' => 'req-a']), new Response(304));
+        $client = $this->client();
+        $store = CallOptions::create()->inNamespace('store', 's-1');
+
+        $aggregate = $client->ratings()->aggregate(['group_by' => 'entity_type'], $store);
+        $request = $this->http->last();
+        self::assertSame('GET', $request->getMethod());
+        self::assertSame('/api/v1/entities/ratings/aggregate', $request->getUri()->getPath());
+        parse_str($request->getUri()->getQuery(), $query);
+        self::assertSame(['group_by' => 'entity_type', 'application_id' => 'storefront'], $query);
+        self::assertSame(['store', 's-1'], [$request->getHeaderLine('X-Namespace-Type'), $request->getHeaderLine('X-Namespace-ID')]);
+        self::assertSame(['"a1"', 'req-a'], [$aggregate->meta->etag, $aggregate->meta->requestId]);
+        self::assertSame(['s-1', null, 3, 3.67, 2], [$aggregate->namespaceId, $aggregate->entityType, $aggregate->ratingCount, $aggregate->ratingAverage, $aggregate->verifiedReviewCount]);
+        self::assertNotNull($aggregate->groups);
+        self::assertSame(['product', 2, 4.5], [$aggregate->groups[0]->entityType, $aggregate->groups[0]->entityCount, $aggregate->groups[0]->ratingAverage]);
+        self::assertSame([1 => 0, 2 => 1, 3 => 0, 4 => 0, 5 => 0], $aggregate->groups[1]->histogram);
+
+        try {
+            $client->ratings()->aggregate(['entity_type' => 'product'], $store->ifNoneMatch('"a1"'));
+            self::fail('expected NotModifiedException');
+        } catch (NotModifiedException) {
+        }
+        self::assertSame('"a1"', $this->http->last()->getHeaderLine('If-None-Match'));
+        self::assertStringContainsString('entity_type=product', $this->http->last()->getUri()->getQuery());
+    }
+
+    public function testTheAggregateNeedsANamespace(): void
+    {
+        $plain = $this->client();
+        $scoped = $this->client((new ClientOptions())->withApplication('storefront')->withNamespace('store', 's-1'));
+        $cases = [
+            'no namespace' => static fn() => $plain->ratings()->aggregate(),
+            'global scope' => static fn() => $scoped->ratings()->aggregate([], CallOptions::create()->inGlobalScope()),
+            'an empty id' => static fn() => $plain->ratings()->aggregate([], CallOptions::create()->inNamespace('store', '')),
+        ];
+        foreach ($cases as $name => $call) {
+            try {
+                $call();
+                self::fail("{$name}: expected ConfigurationException");
+            } catch (ConfigurationException $e) {
+                self::assertSame('octoreview: ratings()->aggregate needs a namespace; set ClientOptions::withNamespace() or CallOptions::inNamespace()', $e->getMessage(), $name);
+            }
+        }
+        // PHPStan already rejects a literal group_by other than 'entity_type'; the runtime check is
+        // for filters built from runtime data.
+        try {
+            $scoped->ratings()->aggregate(self::runtimeFilters(['group_by' => 'namespace_id']));
+            self::fail('an unknown group_by must be refused');
+        } catch (\InvalidArgumentException $e) {
+            self::assertStringContainsString('takes group_by "entity_type" only, not \'namespace_id\'', $e->getMessage());
+        }
+        self::assertSame([], $this->http->requests);
+
+        // The client's namespace serves when the call names none.
+        $this->http->push(RecordingClient::json(200, self::aggregate()));
+        $scoped->ratings()->aggregate();
+        self::assertSame('s-1', $this->http->last()->getHeaderLine('X-Namespace-ID'));
+    }
+
+    public function testAnOlderServersMissingRouteSaysWhichServerItNeeds(): void
+    {
+        $hint = '; getRatingAggregate needs octoreview server >= 1.3.0; this server has no such route';
+        $store = CallOptions::create()->inNamespace('store', 's-1');
+        $cases = [
+            'a route-level not_found' => [RecordingClient::error(404, ErrorCode::NOT_FOUND), true, fn(Client $c) => $c->ratings()->aggregate([], $store)],
+            "a DEBUG server's HTML page" => [new Response(404, [], '<html>Page not found</html>'), true, fn(Client $c) => $c->ratings()->aggregate([], $store)],
+            'a 404 with details' => [RecordingClient::error(404, ErrorCode::NOT_FOUND, ['resource' => 'entity']), false, fn(Client $c) => $c->ratings()->aggregate([], $store)],
+            'another operation' => [RecordingClient::error(404, ErrorCode::NOT_FOUND), false, fn(Client $c) => $c->entities()->get('e-1')],
+        ];
+        foreach ($cases as $name => [$response, $hinted, $call]) {
+            $this->http->push($response);
+            try {
+                $call($this->client());
+                self::fail("{$name}: expected ApiException");
+            } catch (ApiException $e) {
+                self::assertSame(404, $e->status, $name);
+                self::assertSame($hinted, str_ends_with($e->getMessage(), $hint), "{$name}: {$e->getMessage()}");
+            }
+        }
+    }
+
+    public function testAQueryTimeoutIsRetriedThenThrown(): void
+    {
+        $timeout = RecordingClient::error(503, ErrorCode::QUERY_TIMEOUT);
+        $this->http->push($timeout, $timeout, $timeout);
+        try {
+            $this->client((new ClientOptions())->withApplication('storefront')->withNamespace('store', 's-1'))->ratings()->aggregate();
+            self::fail('expected the timeout');
+        } catch (ApiException $e) {
+            self::assertSame([ErrorCode::QUERY_TIMEOUT, 503, true], [$e->errorCode, $e->status, $e->retryable]);
+        }
+        self::assertCount(3, $this->http->requests);
+        self::assertCount(2, $this->slept);
+    }
+
     public function testHealthReadyDecodesTheUnavailableAnswer(): void
     {
         $this->http->push(RecordingClient::json(503, ['data' => ['status' => 'unavailable', 'database' => 'down']]));
