@@ -49,6 +49,8 @@ final class ErrorCode
     public const STORAGE_UNAVAILABLE = 'storage_unavailable';
     public const STORAGE_CREDENTIALS_EXPIRING = 'storage_credentials_expiring';
     public const TOO_MANY_COMPLETIONS = 'too_many_completions';
+    /** 503, retryable: the server stopped a slow namespace rating aggregate. */
+    public const QUERY_TIMEOUT = 'query_timeout';
 
     /** Every code above. */
     public const ALL = [
@@ -91,5 +93,6 @@ final class ErrorCode
         self::STORAGE_UNAVAILABLE,
         self::STORAGE_CREDENTIALS_EXPIRING,
         self::TOO_MANY_COMPLETIONS,
+        self::QUERY_TIMEOUT,
     ];
 }

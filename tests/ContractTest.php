@@ -13,6 +13,7 @@ use Octoverse\Octoreview\Model\Page;
 use Octoverse\Octoreview\Operations;
 use Octoverse\Octoreview\Tests\Support\Contract;
 use Octoverse\Octoreview\Tests\Support\RecordingClient;
+use Octoverse\Octoreview\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -96,6 +97,28 @@ final class ContractTest extends TestCase
         $constants = (new \ReflectionClass(ErrorCode::class))->getConstants();
         unset($constants['ALL']);
         self::assertEqualsCanonicalizing($enum, array_values($constants));
+    }
+
+    /**
+     * The transport's two namespace lists cannot drift: REQUIRES_NAMESPACE is exactly the
+     * surface's requires_namespace operations, and NO_NAMESPACE exactly the operations whose
+     * OpenAPI entry declares no namespace headers.
+     */
+    public function testTheNamespaceListsMatchTheContract(): void
+    {
+        $constant = static fn(string $name): mixed => (new \ReflectionClassConstant(Transport::class, $name))->getValue();
+        $required = array_column(array_filter(
+            Contract::surface()['operations'],
+            static fn(array $row): bool => ($row['sdk'] ?? null) !== 'none' && ($row['requires_namespace'] ?? false) === true,
+        ), 'operation');
+        self::assertEqualsCanonicalizing($required, $constant('REQUIRES_NAMESPACE'), 'REQUIRES_NAMESPACE matches the surface');
+        $without = [];
+        foreach (Contract::operations() as $id => $op) {
+            if (isset(Operations::all()[$id]) && !in_array('X-Namespace-Type', $op['headers'], true) && !in_array('X-Namespace-ID', $op['headers'], true)) {
+                $without[] = $id;
+            }
+        }
+        self::assertEqualsCanonicalizing($without, $constant('NO_NAMESPACE'), 'NO_NAMESPACE matches the OpenAPI headers');
     }
 
     /** @return iterable<string, array{string}> */
@@ -260,6 +283,7 @@ final class ContractTest extends TestCase
             'deactivateEntity' => static fn(Client $c, CallOptions $o) => $c->entities()->deactivate($v('entity_id'), $o),
             'getEntityRating' => static fn(Client $c, CallOptions $o) => $c->ratings()->forEntity($v('entity_id'), $o),
             'queryRatings' => static fn(Client $c, CallOptions $o) => $c->ratings()->query($v('entity_type'), $v('external_ids'), $o),
+            'getRatingAggregate' => static fn(Client $c, CallOptions $o) => $c->ratings()->aggregate($p('entity_type', 'group_by'), $o),
             'getApplicationSettings' => static fn(Client $c, CallOptions $o) => $c->settings()->get(null, $o),
             'putApplicationSettings' => static fn(Client $c, CallOptions $o) => $c->settings()->put(null, $p('max_images', 'max_videos', 'max_image_bytes', 'max_video_bytes', 'allowed_content_types', 'moderation_mode', 'max_storage_bytes'), $o),
             'listReviews' => static fn(Client $c, CallOptions $o) => $c->reviews()->list($p('entity_id', 'entity_type', 'external_id', 'author_id', 'include_unpublished', 'status', 'rating', 'has_media', 'is_verified_purchase', 'has_pending_revision', 'media_moderation_status', 'sort', 'limit', 'offset'), $o),
@@ -298,6 +322,7 @@ final class ContractTest extends TestCase
             'size_bytes' => 31, 'position' => 32, 'width' => 33, 'height' => 34,
             'expected_version' => 41, 'expected_media_version' => 42,
             'duration_seconds' => 3.5,
+            'group_by' => 'entity_type', // its only value
             'external_ids' => ['v:external_ids'],
             'allowed_content_types' => ['v:allowed_content_types'],
             'metadata', 'author_metadata' => ['key' => "v:{$name}"],

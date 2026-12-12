@@ -7,12 +7,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `ratings()->aggregate(array $filters = [], ?CallOptions $options = null)`, the namespace rating
+  aggregate (#31): one rating summary over every entity of a namespace, such as a store,
+  optionally for one entity type (`entity_type`) or split by type (`'group_by' => 'entity_type'`).
+  It returns `RatingAggregate`, with `RatingAggregateGroup` items in `groups`. **Needs server
+  `1.3.0` or newer.** An older server's 404 says so in the exception message. It needs a
+  namespace, on the client (`ClientOptions::withNamespace()`) or per call
+  (`CallOptions::inNamespace()`); without one, or with `inGlobalScope()`, it throws
+  `ConfigurationException` and sends nothing. It supports `ifNoneMatch()`, and the README shows a
+  60-second cache keyed by every input.
+- `ErrorCode::QUERY_TIMEOUT` (`query_timeout`, 503, retryable): the server stopped a slow
+  aggregate.
+
 ### Changed
 
-- The integration suite runs against the server's `1.2.0` image (`SERVER_IMAGE`), and the
-  vendored contract and fixtures come from its release merge (`fcbb344`). Since `1.0.0-rc.4` the
+- The integration suite runs against the server's `1.3.0` image (`SERVER_IMAGE`), and the
+  vendored contract and fixtures come from its release merge (`13a32f9`). Since `1.0.0-rc.4` the
   server sends an `ETag`, and a 304 on `If-None-Match`, on review list and detail and the rating
   summary; the suite makes a conditional rating read and expects the 304 (`NotModifiedException`).
+  The contract gate also checks the transport's namespace lists against `requires_namespace` in
+  the surface file and the namespace headers in the OpenAPI document.
 
 ### Fixed
 

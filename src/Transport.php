@@ -6,6 +6,7 @@ namespace Octoverse\Octoreview;
 
 use GuzzleHttp\Psr7\HttpFactory;
 use Octoverse\Octoreview\Exception\ApiException;
+use Octoverse\Octoreview\Exception\ConfigurationException;
 use Octoverse\Octoreview\Exception\MalformedResponseException;
 use Octoverse\Octoreview\Exception\NotModifiedException;
 use Octoverse\Octoreview\Exception\TransportException;
@@ -34,6 +35,15 @@ final class Transport
     private const NO_NAMESPACE = [
         'getHealthLive', 'getHealthReady', 'getApplicationSettings', 'putApplicationSettings', 'eraseAuthor',
     ];
+
+    /**
+     * Operations the surface marks requires_namespace: they fail before the network without a
+     * namespace, since the server would refuse them with a 400.
+     */
+    private const REQUIRES_NAMESPACE = ['getRatingAggregate'];
+
+    /** The first server release that has an operation, for the hint on an older server's 404. */
+    private const MINIMUM_SERVER = ['getRatingAggregate' => '1.3.0'];
 
     /** 409s an operation retries like a 503 (the contract's completeMediaUpload says so). */
     private const RETRIED_CONFLICTS = [
@@ -88,6 +98,15 @@ final class Transport
         ?CallOptions $call = null,
         ?int $acceptStatus = null,
     ): array {
+        if (in_array($op->id, self::REQUIRES_NAMESPACE, true)) {
+            [$type, $id] = $this->namespace($call);
+            if ($type === null || $type === '' || $id === null || $id === '') {
+                throw new ConfigurationException(sprintf(
+                    'octoreview: %s needs a namespace; set ClientOptions::withNamespace() or CallOptions::inNamespace()',
+                    $op->phpMethod,
+                ));
+            }
+        }
         [$query, $body] = $this->split($op, $params, $call);
         $url = $this->url($op, $pathValues, $query);
         $payload = $body === null ? null : json_encode(
@@ -243,7 +262,7 @@ final class Transport
             return ['data' => $decoded['data'], 'pagination' => $pagination, 'meta' => $meta];
         }
 
-        throw self::apiError($response, $raw);
+        throw self::apiError($response, $raw, $op);
     }
 
     /**
@@ -317,9 +336,18 @@ final class Transport
         return $value === '' ? null : $value;
     }
 
-    private static function apiError(ResponseInterface $response, string $raw): ApiException
+    private static function apiError(ResponseInterface $response, string $raw, Operation $op): ApiException
     {
         $status = $response->getStatusCode();
+        // A 404 without details on an operation newer than the server: the route itself is missing
+        // (a route-level not_found, or a DEBUG server's HTML page), not a resource.
+        $older = static function (string $message, array $details) use ($status, $op): string {
+            $minimum = self::MINIMUM_SERVER[$op->id] ?? null;
+
+            return $minimum !== null && $status === 404 && $details === []
+                ? "{$message}; {$op->id} needs octoreview server >= {$minimum}; this server has no such route"
+                : $message;
+        };
         $retryAfter = ctype_digit($response->getHeaderLine('Retry-After')) ? (int) $response->getHeaderLine('Retry-After') : null;
         $decoded = json_decode($raw, true);
         $error = is_array($decoded) && is_array($decoded['error'] ?? null) ? $decoded['error'] : null;
@@ -327,7 +355,7 @@ final class Transport
             return new ApiException(
                 $status,
                 'unexpected_response',
-                sprintf('the server answered HTTP %d without an error envelope', $status),
+                $older(sprintf('the server answered HTTP %d without an error envelope', $status), []),
                 [],
                 self::header($response, 'X-Request-ID'),
                 null,
@@ -337,12 +365,13 @@ final class Transport
         }
         $requestId = is_string($error['request_id'] ?? null) && $error['request_id'] !== ''
             ? $error['request_id'] : self::header($response, 'X-Request-ID');
+        $details = is_array($error['details'] ?? null) ? $error['details'] : [];
 
         return new ApiException(
             $status,
             $error['code'],
-            Redactor::text(is_string($error['message'] ?? null) ? $error['message'] : ''),
-            is_array($error['details'] ?? null) ? $error['details'] : [],
+            $older(Redactor::text(is_string($error['message'] ?? null) ? $error['message'] : ''), $details),
+            $details,
             $requestId,
             is_string($error['doc_url'] ?? null) ? $error['doc_url'] : null,
             ($error['retryable'] ?? false) === true,

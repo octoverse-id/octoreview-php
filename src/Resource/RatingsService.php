@@ -7,6 +7,7 @@ namespace Octoverse\Octoreview\Resource;
 use Octoverse\Octoreview\CallOptions;
 use Octoverse\Octoreview\Model\BatchRating;
 use Octoverse\Octoreview\Model\EntityRating;
+use Octoverse\Octoreview\Model\RatingAggregate;
 use Octoverse\Octoreview\Model\RatingSummary;
 use Octoverse\Octoreview\Transport;
 
@@ -39,6 +40,29 @@ final class RatingsService extends Service
             $options,
             static fn(array $data): BatchRating => BatchRating::fromArray($data),
         );
+    }
+
+    /**
+     * The namespace rating aggregate: one summary over every entity of the call's namespace, such
+     * as a store's products. Needs octoreview server >= 1.3.0, and a namespace, on the client
+     * (ClientOptions::withNamespace()) or the call (CallOptions::inNamespace()); without one it
+     * throws ConfigurationException before sending anything. `entity_type` counts one entity type
+     * only; `group_by` `'entity_type'` adds one summary per type in `groups`. Its cost grows with
+     * the namespace's entity count: cache each answer (up to 60 s) and revalidate with
+     * CallOptions::ifNoneMatch().
+     *
+     * @param array{entity_type?: string, group_by?: 'entity_type'} $filters
+     */
+    public function aggregate(array $filters = [], ?CallOptions $options = null): RatingAggregate
+    {
+        if (array_key_exists('group_by', $filters) && $filters['group_by'] !== 'entity_type') {
+            throw new \InvalidArgumentException(sprintf(
+                'octoreview: ratings()->aggregate takes group_by "entity_type" only, not %s',
+                var_export($filters['group_by'], true),
+            ));
+        }
+
+        return $this->one('getRatingAggregate', [], $filters, $options, RatingAggregate::fromArray(...));
     }
 
     /**
