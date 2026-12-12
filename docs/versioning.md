@@ -17,6 +17,7 @@ PHP 8.2 or newer: PHP 8.1 reached end of life on 2025-12-31, so there is no olde
 | SDK | Server contract |
 | --- | --- |
 | unreleased (`main`) | `docs/openapi.yaml` at the commit in `testdata/contract/SOURCE` (server `1.3.0`); `ratings()->aggregate` needs server `1.3.0` or newer |
+| `0.2.0` | server `1.3.0` (`docs/openapi.yaml` at `13a32f9`); `ratings()->aggregate` needs server `1.3.0` or newer |
 | `0.1.0` | server `1.0.0-rc.3` (`docs/openapi.yaml` at `20aca25`); its integration suite also passes against `1.0.0-rc.4`, `1.0.0` and `1.2.0` |
 
 ## The server image CI runs against
