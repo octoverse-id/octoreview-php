@@ -122,6 +122,15 @@ Every method of the server's [SDK surface](https://github.com/octoverse-id/octor
 `auditLogs()`. Single results are readonly models (`Entity`, `Review`, `Media`, ...) with a
 `meta` (`etag`, `requestId`); lists return a `Page` (`items`, `pagination`, `meta`).
 
+## Security
+
+- Give the client an `https://` base URL: the service key travels in every request.
+- `0.2.1` needs Guzzle 7.19.1 or newer. Older versions let a visitor's `Proxy` request header
+  redirect `http://` calls, key included, when PHP runs under RoadRunner or Laravel Octane
+  ([GHSA-jxpx-53gf-mvvw](https://github.com/guzzle/guzzle/security/advisories/GHSA-jxpx-53gf-mvvw)).
+  A PSR-18 client you pass yourself is yours to keep current.
+- Run `composer audit` on your own lock file.
+
 ## Uploads
 
 ```php
@@ -144,6 +153,9 @@ Each runs intent, PUT and complete, and returns the ready media.
   review ids, `uploadExpiresAt`, `requestIds` and, for a failed PUT, the storage provider's
   `providerCode` and a `fix`; never the signed URL. A terminal PUT failure frees the slot unless
   another call with the same client upload id completed the upload.
+- **Location data:** the server publishes the bytes you send, so a phone photo keeps its GPS
+  position. Strip it first, for example by re-encoding the photo with GD (apply its EXIF
+  orientation before you do).
 
 Browsers can upload directly: create the intent with `media()->createUpload()` on your server,
 hand `upload->url` and `upload->headers` to the browser, then call `media()->complete()`.

@@ -67,7 +67,7 @@ jobs:
         run: make test
       - name: Unit tests and the contract gate with the lowest allowed dependencies
         # The floor PHP with every dependency at the lowest version composer.json allows
-        # (psr/http-message 1.1, Guzzle 7.8): catches an API used beyond a declared constraint.
+        # (psr/http-message 1.1, Guzzle 7.19.1): catches an API used beyond a declared constraint.
         if: matrix.php-version == '8.2'
         run: |
           composer update --prefer-lowest --no-interaction --no-progress
