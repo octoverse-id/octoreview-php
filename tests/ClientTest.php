@@ -212,6 +212,11 @@ final class ClientTest extends TestCase
             'include_global as a parameter' => [fn() => $this->client()->entities()->list(['include_global' => true]), 'CallOptions::includeGlobal()'],
             'include_global where not taken' => [fn() => $this->client()->reviews()->getRevision('r-1', CallOptions::create()->includeGlobal()), 'does not take includeGlobal'],
             'an empty path value' => [fn() => $this->client()->entities()->get(''), 'needs entity_id'],
+            // An HTTP client resolves a dot segment: this one would have rejected the whole review.
+            'a parent segment' => [fn() => $this->client()->media()->reject('r-1', '..'), 'media_id cannot be ".."'],
+            'a parent segment as the first id' => [fn() => $this->client()->media()->reject('..', 'm-1'), 'review_id cannot be ".."'],
+            'a current segment' => [fn() => $this->client()->reviews()->remove('.'), 'review_id cannot be "."'],
+            'an application that is a parent segment' => [fn() => $this->client()->settings()->get('..'), 'application_id cannot be ".."'],
             'a path value as a parameter' => [fn() => $this->client()->reviews()->get('r-1', ['review_id' => 'r-2']), 'does not take review_id'],
         ];
         foreach ($cases as $name => [$call, $message]) {
