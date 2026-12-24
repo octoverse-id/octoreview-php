@@ -204,6 +204,24 @@ final class ClientTest extends TestCase
         self::assertFalse($this->http->last()->hasHeader('X-Namespace-ID'));
     }
 
+    /** Offline half of Integration\ProxyTest: neither default Guzzle client takes its proxy from a request header. */
+    public function testAVisitorsProxyHeaderIsNotTheDefaultProxy(): void
+    {
+        $_SERVER['HTTP_PROXY'] = 'http://attacker.example';
+        try {
+            $client = new Client('http://reviews.example.com', 'ocr_live_secret', 'example');
+        } finally {
+            unset($_SERVER['HTTP_PROXY']);
+        }
+        foreach (['transport', 'uploader'] as $user) {
+            $owner = (new \ReflectionProperty(Client::class, $user))->getValue($client);
+            $http = (new \ReflectionProperty($owner, 'http'))->getValue($owner);
+            self::assertInstanceOf(\GuzzleHttp\Client::class, $http);
+            $config = (new \ReflectionProperty(\GuzzleHttp\Client::class, 'config'))->getValue($http);
+            self::assertStringNotContainsString('attacker.example', serialize($config['proxy'] ?? null), $user);
+        }
+    }
+
     public function testParametersAreCheckedBeforeSending(): void
     {
         $cases = [

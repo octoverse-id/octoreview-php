@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Octoverse\Octoreview\Tests;
+namespace Octoverse\Octoreview\Tests\Integration;
 
 use Octoverse\Octoreview\Client;
 use Octoverse\Octoreview\ClientOptions;
@@ -12,7 +12,8 @@ use PHPUnit\Framework\TestCase;
  * An application server that runs PHP on the CLI (RoadRunner, Laravel Octane) copies request
  * headers into $_SERVER, so a visitor's `Proxy` header arrives as HTTP_PROXY. Guzzle before 7.19.1
  * obeyed it, and sent `http` requests, the service key included, to the visitor's proxy
- * (GHSA-jxpx-53gf-mvvw). Real sockets, because the choice is made below PSR-18.
+ * (GHSA-jxpx-53gf-mvvw). Real sockets on this machine, so it runs with the integration suite;
+ * ClientTest checks the same choice offline.
  */
 final class ProxyTest extends TestCase
 {
@@ -59,7 +60,7 @@ final class ProxyTest extends TestCase
         $log = (string) tempnam(sys_get_temp_dir(), 'octoreview-proxy-');
         $this->logs[] = $log;
         $null = ['file', '/dev/null', 'w'];
-        $server = proc_open([PHP_BINARY, '-S', $address, __DIR__ . '/Support/http-server.php'], [1 => $null, 2 => $null], $pipes, null, ['REQUEST_LOG' => $log]);
+        $server = proc_open([PHP_BINARY, '-S', $address, dirname(__DIR__) . '/Support/http-server.php'], [1 => $null, 2 => $null], $pipes, null, ['REQUEST_LOG' => $log]);
         self::assertIsResource($server);
         $this->servers[] = $server;
         for ($i = 0; $i < 100; $i++) {
