@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28
+
 ### Security
 
 - Requires `guzzlehttp/guzzle` `^7.19.1` (was `^7.8`). Before 7.19.1, an application server that
