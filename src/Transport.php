@@ -277,6 +277,11 @@ final class Transport
             if ($value === '') {
                 throw new \InvalidArgumentException(sprintf('octoreview: %s needs %s', $op->phpMethod, $name));
             }
+            if ($value === '.' || $value === '..') {
+                // Percent-encoding leaves dots alone, and the HTTP client resolves them as path
+                // steps: reviews/{id}/media/../reject would reject the whole review.
+                throw new \InvalidArgumentException(sprintf('octoreview: %s: %s cannot be "%s"', $op->phpMethod, $name, $value));
+            }
             $path = str_replace('{' . $name . '}', rawurlencode($value), $path);
         }
 

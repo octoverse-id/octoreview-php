@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Requires `guzzlehttp/guzzle` `^7.19.1` (was `^7.8`). Before 7.19.1, an application server that
+  runs PHP on the CLI (RoadRunner, Laravel Octane) let a visitor's `Proxy` request header choose
+  the proxy of a client created during that request, so calls to an `http://` server or storage
+  address, the service key and uploaded files included, went to the visitor
+  ([GHSA-jxpx-53gf-mvvw](https://github.com/guzzle/guzzle/security/advisories/GHSA-jxpx-53gf-mvvw)).
+  `https://` addresses are not affected. If you ran that setup, update and replace the service key.
+- An id of `.` or `..` throws `InvalidArgumentException` and sends nothing. The HTTP client resolved
+  it as a path step, so `media()->reject($reviewId, '..')` rejected the review.
+
+### Added
+
+- `make audit`, also run weekly: checks the newest and the lowest dependency versions
+  `composer.json` allows against security advisories.
+- The README says that uploaded photos keep their GPS position, and how to strip it.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
